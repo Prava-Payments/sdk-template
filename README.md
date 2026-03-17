@@ -1,36 +1,88 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Prava SDK Playground
 
-## Getting Started
+A minimal Next.js app demonstrating the **Prava SDK** integration — session creation, PCI-compliant card collection via iframe, and polling for tokenized payment credentials.
 
-First, run the development server:
+## Quick Start
 
 ```bash
+# 1. Install dependencies
+npm install
+
+# 2. Configure environment
+cp .env.example .env.local
+# Then edit .env.local with your credentials
+
+# 3. Run
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Environment Variables
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Create `.env.local` with:
 
-## Learn More
+```env
+MERCHANT_SECRET_KEY=sk_test_your_key_here
+NEXT_PUBLIC_PUBLISHABLE_KEY=pk_test_your_key_here
+NEXT_PUBLIC_BACKEND_URL=https://sandbox.api.prava.space
+```
 
-To learn more about Next.js, take a look at the following resources:
+Contact [support@prava.space](mailto:support@prava.space) for sandbox credentials and test card details.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Architecture
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+This template has **3 key files** — that's the entire integration:
 
-## Deploy on Vercel
+```
+src/
+├── app/
+│   ├── actions.ts          # Server actions: create session, poll result
+│   └── page.tsx            # Main page: config, checkout flow, result display
+└── components/
+    └── PravaCardForm.tsx   # SDK wrapper: mounts PCI iframe
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+### How the flow works
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. **`actions.ts`** — Server-side only. Creates sessions via `POST /v1/sessions` using your secret key. Polls `GET /v1/sessions/{id}/payment-result` for completion.
+
+2. **`page.tsx`** — Client-side orchestrator. Calls the server action to create a session, passes it to the card form, and polls for the result.
+
+3. **`PravaCardForm.tsx`** — Thin wrapper around `@prava-sdk/core`. Takes a pre-created session, initializes `PravaSDK`, and calls `sdk.collectPAN()` to mount the secure iframe.
+
+### Key integration pattern
+
+```typescript
+// Server: Create session (actions.ts)
+const session = await createPravaSession({ userId, userEmail, amount });
+
+// Client: Mount iframe (PravaCardForm.tsx)
+const sdk = new PravaSDK({ publishableKey: PUBLISHABLE_KEY });
+await sdk.collectPAN({
+  sessionToken: session.session_token,
+  iframeUrl: session.iframe_url,
+  container: document.getElementById('card-form'),
+  onReady: () => { /* iframe loaded */ },
+  onSuccess: () => { /* card enrolled */ },
+  onError: (err) => { /* handle error */ },
+});
+
+// Server: Poll for result (actions.ts)
+const result = await pollPaymentResult(session.session_id);
+// result.transactions[0].token → network token
+// result.transactions[0].dynamic_cvv → one-time CVV
+```
+
+## Two Checkout Modes
+
+- **Embed in Page** — iframe mounts directly in the page
+- **New Tab** — opens the Prava-hosted checkout in a new browser tab
+
+Both modes poll for the payment result on the server side.
+
+## Tech Stack
+
+- [Next.js 16](https://nextjs.org/) (App Router + Server Actions)
+- [@prava-sdk/core](https://www.npmjs.com/package/@prava-sdk/core)
+- [Tailwind CSS 4](https://tailwindcss.com/)

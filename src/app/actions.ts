@@ -6,7 +6,8 @@ const MERCHANT_SECRET_KEY = process.env.MERCHANT_SECRET_KEY;
 
 // ── Types ──────────────────────────────────────────────────
 
-interface SessionResponse {
+export interface SessionResponse {
+  session_id: string;
   session_token: string;
   expires_at: string;
   iframe_url: string;
@@ -24,7 +25,27 @@ interface CreateSessionParams {
   merchantCountry?: string;
 }
 
-// ── Server Action ──────────────────────────────────────────
+export interface PaymentTransaction {
+  txn_id: string;
+  status: 'completed' | 'failed' | string;
+  token: string | null;
+  dynamic_cvv: string | null;
+  expiry_month: string | null;
+  expiry_year: string | null;
+  error?: {
+    code: string;
+    message: string;
+  };
+}
+
+export interface PaymentResultResponse {
+  session_id: string;
+  order_id: string | null;
+  status: 'pending' | 'completed' | 'failed' | string;
+  transactions: PaymentTransaction[];
+}
+
+// ── Server Actions ─────────────────────────────────────────
 
 export async function createPravaSession({
   userId,
@@ -80,6 +101,31 @@ export async function createPravaSession({
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({ error: { message: 'Unknown error' } }));
     throw new Error(errorData.error?.message || `Failed to create session (HTTP ${res.status})`);
+  }
+
+  return res.json();
+}
+
+export async function pollPaymentResult(sessionId: string): Promise<PaymentResultResponse> {
+  if (!MERCHANT_SECRET_KEY) {
+    throw new Error('MERCHANT_SECRET_KEY not configured.');
+  }
+
+  const res = await fetch(`${BACKEND_URL}/v1/sessions/${sessionId}/payment-result?_t=${Date.now()}`, {
+    method: 'GET',
+    headers: {
+      'Authorization': `Bearer ${MERCHANT_SECRET_KEY}`,
+    },
+    cache: 'no-store',
+    next: { revalidate: 0 },
+  });
+
+  if (!res.ok) {
+    if (res.status === 404) {
+      throw new Error('Session not found');
+    }
+    const errorData = await res.json().catch(() => ({ error: { message: 'Unknown error' } }));
+    throw new Error(errorData.error?.message || `Failed to poll result (HTTP ${res.status})`);
   }
 
   return res.json();
