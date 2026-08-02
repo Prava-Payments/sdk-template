@@ -28,7 +28,19 @@ NEXT_PUBLIC_PUBLISHABLE_KEY=pk_test_your_key_here
 NEXT_PUBLIC_BACKEND_URL=https://sandbox.api.prava.space
 ```
 
-Contact [support@prava.space](mailto:support@prava.space) for sandbox credentials and test card details.
+### Sandbox vs. production — keys and URL are a matched pair
+
+| Environment | Backend URL | Keys |
+|-------------|-------------|------|
+| **Sandbox** | `https://sandbox.api.prava.space` | `sk_test_*` / `pk_test_*` |
+| **Production** | `https://api.prava.space` | `sk_live_*` / `pk_live_*` |
+
+> ⚠️ `sk_test_` keys only work against the **sandbox** URL, `sk_live_` only against
+> **production** — a mismatch fails with `401`. This app **refuses to create a session
+> on a mismatch** and shows the active environment as a badge in the header, so a test
+> run can't silently hit production. Switch the URL and the keys **together** when going live.
+
+Contact [support@prava.space](mailto:support@prava.space) for sandbox credentials and test card details. The first run on a new browser also shows a one-time-code screen (device binding) — the sandbox test code is `456789`.
 
 ## Architecture
 
@@ -45,7 +57,7 @@ src/
 
 ### How the flow works
 
-1. **`actions.ts`** — Server-side only. Creates sessions via `POST /v1/sessions` using your secret key. Polls `GET /v1/sessions/{id}/payment-result` for completion.
+1. **`actions.ts`** — Server-side only. Creates sessions via `POST /v1/sessions` using your secret key. Polls `GET /v1/sessions/{id}/payment-result` for completion, and exposes `reportPaymentStatus` for the (required) `report-status` call after you charge the credential. Refuses to run if your keys and backend URL are from different environments.
 
 2. **`page.tsx`** — Client-side orchestrator. Calls the server action to create a session, passes it to the card form, and polls for the result.
 
@@ -70,8 +82,14 @@ await sdk.collectPAN({
 
 // Server: Poll for result (actions.ts)
 const result = await pollPaymentResult(session.session_id);
-// result.transactions[0].token → network token
-// result.transactions[0].dynamic_cvv → one-time CVV
+// Credentials live on the LINE ITEMS, not the transaction:
+// result.transactions[0].line_items[0].token       → network token
+// result.transactions[0].line_items[0].dynamic_cvv → one-time CVV
+// result.transactions[0].line_items[0].txn_ref_id  → keep for report-status
+
+// Server: After charging the credential, report the outcome (required in a
+// real integration — APPROVED or DECLINED, every time)
+await reportPaymentStatus(session.session_id, lineItem.txn_ref_id, 'APPROVED');
 ```
 
 ## Two Checkout Modes

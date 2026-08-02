@@ -3,9 +3,13 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import PravaCardForm from '@/components/PravaCardForm';
 import { createPravaSession, checkPravaHealth, pollPaymentResult } from '@/app/actions';
-import type { PaymentResultResponse, PaymentTransaction, SessionResponse } from '@/app/actions';
+import type { PaymentResultResponse, PaymentTransaction, PaymentLineItem, SessionResponse } from '@/app/actions';
 
 type Approach = 'embed' | 'newtab';
+
+// NEXT_PUBLIC_ vars are inlined at build time, so the environment is visible client-side
+const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'https://sandbox.api.prava.space';
+const IS_SANDBOX = BACKEND_URL.includes('sandbox.');
 
 export default function HomePage() {
   const [healthy, setHealthy] = useState<boolean | null>(null);
@@ -63,10 +67,11 @@ export default function HomePage() {
           setPaymentResult(result);
           stopPolling();
           addLog('✅ Payment completed! Credential generated.');
-          if (result.transactions[0]) {
-            const txn = result.transactions[0];
-            addLog(`   Token: ${txn.token?.slice(0, 12)}…`);
-            addLog(`   Dynamic CVV: ${txn.dynamic_cvv}`);
+          // Credentials live on the line items, not on the transaction itself
+          const li = result.transactions[0]?.line_items?.[0];
+          if (li) {
+            addLog(`   Token: ${li.token?.slice(0, 12)}…`);
+            addLog(`   Dynamic CVV: ${li.dynamic_cvv}`);
           }
         } else if (result.status === 'failed') {
           setPaymentResult(result);
@@ -118,6 +123,8 @@ export default function HomePage() {
 
   const completedTxn: PaymentTransaction | null =
     paymentResult?.status === 'completed' ? paymentResult.transactions[0] ?? null : null;
+  // Credentials (token, CVV, expiry) live on the line items, not the transaction
+  const completedLi: PaymentLineItem | null = completedTxn?.line_items?.[0] ?? null;
   const failedTxn: PaymentTransaction | null =
     paymentResult?.status === 'failed' ? paymentResult.transactions[0] ?? null : null;
 
@@ -142,6 +149,13 @@ export default function HomePage() {
           <div className="flex items-center gap-5">
             <a href="https://prava.space" target="_blank" rel="noopener noreferrer" className="text-sm text-gray-500 hover:text-teal-700 transition-colors">Website</a>
             <a href="https://docs.prava.space" target="_blank" rel="noopener noreferrer" className="text-sm text-gray-500 hover:text-teal-700 transition-colors">Docs</a>
+            {/* Environment badge — make it impossible to hit production by accident without noticing */}
+            <div className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+              IS_SANDBOX ? 'bg-teal-50 text-teal-700 border border-teal-200' : 'bg-red-50 text-red-700 border border-red-300'
+            }`}>
+              <div className={`h-1.5 w-1.5 rounded-full ${IS_SANDBOX ? 'bg-teal-500' : 'bg-red-500 animate-pulse'}`} />
+              {IS_SANDBOX ? 'Sandbox' : 'PRODUCTION'}
+            </div>
             <div className="flex items-center gap-2 pl-4 border-l border-gray-200">
               <div className={`h-2 w-2 rounded-full ${healthy === null ? 'bg-gray-300 animate-pulse' : healthy ? 'bg-emerald-500' : 'bg-red-500'}`} />
               <span className="text-xs text-gray-500">{healthy === null ? 'Checking…' : healthy ? 'Online' : 'Offline'}</span>
@@ -183,6 +197,10 @@ export default function HomePage() {
                   support@prava.space
                 </a>{' '}
                 to get your sandbox test card details.
+              </p>
+              <p className="text-sm text-gray-500 leading-relaxed mt-2">
+                First run on a new browser shows a one-time-code screen (device binding) —
+                the sandbox test code is <span className="font-mono font-medium text-gray-700">456789</span>.
               </p>
             </div>
 
@@ -291,7 +309,7 @@ export default function HomePage() {
             )}
 
             {/* Credential Card — Completed */}
-            {completedTxn && paymentResult && (
+            {completedTxn && completedLi && paymentResult && (
               <div className="rounded-xl overflow-hidden shadow-sm border border-emerald-200">
                 <div className="bg-gradient-to-r from-gray-900 to-gray-800 px-6 py-5 relative overflow-hidden">
                   <div className="flex items-center gap-2 mb-4">
@@ -303,16 +321,16 @@ export default function HomePage() {
                     <span className="text-xs font-semibold text-emerald-400 uppercase tracking-wider">Agentic Payment Credential</span>
                   </div>
                   <p className="text-lg font-mono text-white/90 tracking-widest mb-3">
-                    {completedTxn.token ? `${completedTxn.token.slice(0, 4)} •••• •••• ${completedTxn.token.slice(-4)}` : '•••• •••• •••• ••••'}
+                    {completedLi.token ? `${completedLi.token.slice(0, 4)} •••• •••• ${completedLi.token.slice(-4)}` : '•••• •••• •••• ••••'}
                   </p>
                   <div className="flex items-center gap-6">
                     <div>
                       <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-0.5">Expiry</p>
-                      <p className="text-sm font-mono text-white/80">{completedTxn.expiry_month}/{completedTxn.expiry_year}</p>
+                      <p className="text-sm font-mono text-white/80">{completedLi.expiry_month}/{completedLi.expiry_year}</p>
                     </div>
                     <div>
                       <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-0.5">Dynamic CVV</p>
-                      <p className="text-sm font-mono text-white/80">{completedTxn.dynamic_cvv}</p>
+                      <p className="text-sm font-mono text-white/80">{completedLi.dynamic_cvv}</p>
                     </div>
                     <div>
                       <p className="text-[10px] text-gray-500 uppercase tracking-wider mb-0.5">Status</p>
@@ -380,8 +398,9 @@ export default function HomePage() {
                   { step: '02', title: 'Iframe Loaded', desc: 'The secure PCI-compliant card form is mounted' },
                   { step: '03', title: 'Card Entered', desc: 'User enters card in the iframe — your app never sees it' },
                   { step: '04', title: 'Tokenized', desc: 'Card is tokenized and enrolled via Visa Intelligent Commerce' },
-                  { step: '05', title: 'Passkey Registered', desc: 'User approves biometric authentication (Face ID / Touch ID)' },
-                  { step: '06', title: 'Credential Generated', desc: 'Your app receives the network token + dynamic CVV' },
+                  { step: '05', title: 'Device Binding (first time)', desc: 'On a new browser/device the issuer sends a one-time code — sandbox test code: 456789' },
+                  { step: '06', title: 'Passkey Registered', desc: 'User approves biometric authentication (Face ID / Touch ID) on the card network’s hosted page' },
+                  { step: '07', title: 'Credential Generated', desc: 'Your app receives the network token + dynamic CVV (on transactions[].line_items[])' },
                 ].map((item, i, arr) => (
                   <div key={item.step} className={`flex items-start gap-4 py-3 ${i < arr.length - 1 ? 'border-b border-gray-100' : ''}`}>
                     <span className="flex-shrink-0 text-xs font-mono font-bold text-teal-600 bg-teal-50 rounded-md px-2 py-1 mt-0.5">{item.step}</span>
